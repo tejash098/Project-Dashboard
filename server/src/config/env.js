@@ -97,14 +97,14 @@ const config = Object.freeze({
 
   // ── Redis (optional — cache for GitHub language stats) ──
   // Deliberately NOT required(): Redis is a cache the API degrades around.
-  // When unset/unreachable the server boots fine and every request simply
-  // behaves like a cache miss (direct GitHub fetch).
+  // When unset/unreachable the server boots fine and the cache is served from
+  // MongoDB instead (see services/cache.js).
   redisUsername: process.env.REDIS_USERNAME || "default",
   redisPassword: process.env.REDIS_PASSWORD,
   redisHost: process.env.REDIS_HOST,
   redisPort: Number(process.env.REDIS_PORT) || 6379,
-  // How long boot waits for Redis before listening anyway. A healthy cloud
-  // instance is ready in ~1.5s; the cap only bites when Redis is down.
+  // How long to give Redis before logging that it is not answering. A healthy
+  // cloud instance is ready in ~1.5s. Boot does not wait for this.
   redisConnectTimeoutMs: 3000,
 
   // ── Rate limiting (per-IP, Redis-backed) ──

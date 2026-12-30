@@ -1,11 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 /**
- * Boot awaits connectRedis so the first requests hit a ready cache — a
- * language-stats request served before Redis is ready reads as a miss and
- * spends ~25 GitHub API calls. But Redis is optional, so the wait must be
- * bounded and must never reject or crash the process. These cases pin all
- * three edges.
+ * Boot starts connectRedis without awaiting it, so nothing handles a rejection:
+ * it must settle on its own and never reject or crash the process. These cases
+ * pin those edges, plus the reconnect backoff.
  */
 const { mockConfig, mockClient } = vi.hoisted(() => ({
   mockConfig: {
@@ -21,7 +19,16 @@ const { mockConfig, mockClient } = vi.hoisted(() => ({
 vi.mock("../config/env.js", () => ({ default: mockConfig }));
 vi.mock("redis", () => ({ createClient: () => mockClient }));
 
-const { connectRedis } = await import("../config/redis.js");
+const { connectRedis, reconnectDelay } = await import("../config/redis.js");
+
+describe("reconnectDelay", () => {
+  it("doubles from one second and levels off at a minute", () => {
+    expect([0, 1, 2, 5].map(reconnectDelay)).toEqual([1000, 2000, 4000, 32000]);
+    expect(reconnectDelay(6)).toBe(60000);
+    // A host gone for days: the exponent overflows, the delay must not.
+    expect(reconnectDelay(5000)).toBe(60000);
+  });
+});
 
 describe("connectRedis", () => {
   let warn;

@@ -11,11 +11,11 @@ const startServer = async () => {
   await connectDB();
   console.log("[server] startup: seeding admin…");
   await seedAdmin(); // create the bootstrap admin if none exists yet
-  // Awaited so the first requests hit a ready cache instead of fanning out to
-  // GitHub, but bounded: Redis is optional, and connectRedis gives up waiting
-  // after a few seconds (with a bad host it would otherwise never settle).
-  console.log("[server] startup: connecting to Redis…");
-  await connectRedis();
+  // Not awaited: Redis is optional, and until it is ready the cache is served
+  // from MongoDB (connected above), so a slow or dead Redis must not delay
+  // listening. connectRedis never rejects, so nothing is left unhandled.
+  console.log("[server] startup: connecting to Redis in the background…");
+  connectRedis();
   app.listen(PORT, () => {
     console.log(`[server] listening on http://localhost:${PORT}`);
   });

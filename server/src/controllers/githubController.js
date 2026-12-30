@@ -1,5 +1,5 @@
 import config from "../config/env.js";
-import { cacheGet, cacheSet } from "../config/redis.js";
+import { readCache, writeCache } from "../services/cache.js";
 
 /**
  * @typedef {Object.<string, number>} LanguageTotals
@@ -7,7 +7,7 @@ import { cacheGet, cacheSet } from "../config/redis.js";
  * e.g. `{ JavaScript: 41250, Python: 20480 }`.
  */
 
-/** Redis key for a user's cached language totals. */
+/** Cache key for a user's cached language totals. */
 const langStatsCacheKey = (username) => `github:lang-stats:${username}`;
 
 /**
@@ -104,8 +104,8 @@ const fetchLanguageTotals = async (username) => {
 /**
  * GET /api/github/language-stats
  * Total bytes of code per language across the configured account's public
- * non-fork repos. Served from Redis when fresh (24h TTL); on a miss the
- * server fans out to GitHub, caches complete results, and returns them.
+ * non-fork repos. Served from cache when fresh (24h TTL; Redis, then MongoDB);
+ * on a miss the server fans out to GitHub, caches complete results, and returns them.
  * The account comes from server config only — a client-supplied username is
  * deliberately not accepted, so the endpoint can't be used as a GitHub proxy.
  * @param {import("express").Request} req - Express request.
@@ -118,7 +118,7 @@ export const getLanguageStats = async (req, res) => {
     const username = config.githubUsername;
     const key = langStatsCacheKey(username);
 
-    const cached = await cacheGet(key);
+    const cached = await readCache(key);
     if (cached) {
       try {
         const totals = JSON.parse(cached);
@@ -145,7 +145,7 @@ export const getLanguageStats = async (req, res) => {
     // Partial data still serves this response, but only complete passes are
     // cached so the next request retries for the full picture.
     if (complete) {
-      await cacheSet(key, JSON.stringify(totals), config.langStatsTtlSeconds);
+      await writeCache(key, JSON.stringify(totals), config.langStatsTtlSeconds);
     }
     res.status(200).json({ status: "success", data: totals });
   } catch (error) {

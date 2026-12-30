@@ -12,6 +12,7 @@ import Card from "../components/ui/Card";
 import DownloadCvButton from "../components/ui/DownloadCvButton";
 // Bundled certificate PDFs — Vite resolves each to a served asset URL.
 import nbpdclCert from "../assets/NBPDCL_cert.pdf";
+import projetlyCert from "../assets/PROJETLY_cert.pdf";
 import btechCert from "../assets/BTECH_cert.pdf";
 import class12Cert from "../assets/CLASS12_cert.pdf";
 import class10Cert from "../assets/CLASS10_cert.pdf";
@@ -95,7 +96,7 @@ const EXPERIENCE = [
     id: 1,
     role: "Software Engineer Intern",
     org: "Projetly",
-    period: "Jan 2026 – Nov 2026",
+    period: "Jan 2026 – Dec 2026",
     logo: logo(CLOUDINARY_ASSETS.projetlyLogo),
     description:
       "Built serverless integration backends on Azure Functions with MongoDB, " +
@@ -136,7 +137,9 @@ const CERTIFICATIONS = [
     id: 2,
     title: "Projetly Internship Certificate",
     issuer: "2026",
-    url: "",
+    url: projetlyCert, // bundled PDF → opened by the View button
+    driveUrl:
+      "https://drive.google.com/file/d/19b5ZIm5kOZDzylQOEQcCmBpVFi8f3F-d/view?usp=sharing",
   },
 ];
 

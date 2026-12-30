@@ -30,7 +30,7 @@ problems into working products.
 
 ### Experience
 
-- **Software Engineer Intern, Projetly** (January 2026 – September 2026)
+- **Software Engineer Intern, Projetly** (January 2026 – December 2026)
   Built serverless integration backends on Azure Functions with MongoDB,
   developing third-party app connectors that authenticate via OAuth2 and process
   work asynchronously using message queues and Redis. Integrated platforms
@@ -95,7 +95,7 @@ The two applications are independent npm projects in one repository, under
 - Public contact and feedback form with optional Cloudinary image uploads
 - Protected feedback reporting and status management
 - Interactive Swagger API reference and a Markdown documentation endpoint
-- Redis-backed GitHub statistics caching with a direct-fetch fallback
+- GitHub statistics caching in Redis, with MongoDB as a fallback cache
 - Per-IP API rate limiting
 - Responsive interface with light and dark themes and a collapsible sidebar
 
