@@ -6,7 +6,7 @@ import { getLanguageStats } from "../controllers/githubController.js";
  * paths here are relative (e.g. `/language-stats` => `/api/github/language-stats`).
  *
  * Everything here is public: the data is already-public GitHub information,
- * and the Dashboard renders it before any login. The Redis cache behind the
+ * and the Dashboard renders it before any login. The cache behind the
  * controller is what protects the server's GitHub API quota.
  */
 const router = express.Router();

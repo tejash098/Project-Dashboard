@@ -7,15 +7,33 @@ import config from "./env.js";
  * The API must degrade gracefully around Redis: when it's unconfigured,
  * unreachable, or mid-reconnect, every cache call behaves like a miss instead
  * of hanging or crashing. Controllers therefore never touch the client
- * directly — they go through the `cacheGet`/`cacheSet` wrappers below.
+ * directly — they go through services/cache.js, which adds MongoDB as a second
+ * tier on top of the `cacheGet`/`cacheSet` wrappers below.
  */
 
-// null when REDIS_HOST is unset — caching is silently disabled.
+/** Longest pause between reconnect attempts. */
+const MAX_RECONNECT_DELAY_MS = 60_000;
+
+/**
+ * Delay before the next reconnect attempt: 1s, doubling up to a minute. The
+ * node-redis default settles at ~2s forever, which floods the logs when the
+ * host is gone for good.
+ * @param {number} retries - Attempts already made (starts at 0).
+ * @returns {number} Milliseconds to wait.
+ */
+export const reconnectDelay = (retries) =>
+  Math.min(1_000 * 2 ** retries, MAX_RECONNECT_DELAY_MS);
+
+// null when REDIS_HOST is unset — every Redis read is then a miss.
 const client = config.redisHost
   ? createClient({
       username: config.redisUsername,
       password: config.redisPassword,
-      socket: { host: config.redisHost, port: config.redisPort },
+      socket: {
+        host: config.redisHost,
+        port: config.redisPort,
+        reconnectStrategy: reconnectDelay,
+      },
       // Fail commands immediately while disconnected instead of queueing them
       // (a queued command would stall the request until reconnect).
       disableOfflineQueue: true,
@@ -37,18 +55,17 @@ if (client) {
 /**
  * Start the Redis connection and wait, at most `timeoutMs`, for it to be ready.
  *
- * Boot awaits this so the first requests see a ready cache: anything served
- * earlier reads as a cache miss, and a language-stats miss spends ~25 GitHub
- * API calls on data that was already cached. The cap keeps Redis optional — a
- * bad host/password must log, never hang or kill the boot (node-redis retries
- * forever by default, so connect() may never settle).
+ * Boot starts this without awaiting it; requests served before Redis is ready
+ * read from MongoDB instead. The cap still matters: node-redis retries forever,
+ * so connect() may never settle, and the timeout is what logs that Redis is not
+ * answering. A bad host/password must log, never kill the process.
  * @param {number} [timeoutMs=config.redisConnectTimeoutMs] - Longest wait.
  * @returns {Promise<void>} Resolves when ready, on failure, or at the timeout —
  *   never rejects. Reconnects carry on in the background either way.
  */
 export const connectRedis = async (timeoutMs = config.redisConnectTimeoutMs) => {
   if (!client) {
-    console.warn("[redis] REDIS_HOST not set — language-stats caching disabled");
+    console.warn("[redis] REDIS_HOST not set — caching in MongoDB only");
     return;
   }
 
@@ -58,7 +75,7 @@ export const connectRedis = async (timeoutMs = config.redisConnectTimeoutMs) => 
   const connecting = client.connect().then(
     () => "ready",
     (err) => {
-      // Keep serving traffic without a cache; reconnects continue in background.
+      // Keep serving from the MongoDB cache; reconnects continue in background.
       console.error("[redis] initial connect failed:", err.message);
       return "failed";
     },
@@ -73,7 +90,7 @@ export const connectRedis = async (timeoutMs = config.redisConnectTimeoutMs) => 
   clearTimeout(timer);
   if (outcome === "timeout") {
     console.warn(
-      `[redis] not ready after ${timeoutMs}ms — serving uncached until it connects`,
+      `[redis] not ready after ${timeoutMs}ms — using the MongoDB cache until it connects`,
     );
   }
 };

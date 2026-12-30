@@ -46,7 +46,7 @@ A full-stack project portfolio dashboard for publishing projects, tracking GitHu
 - Interactive Swagger API reference
 - Markdown API documentation endpoint
 - Chatbot API answering questions about the developer and this project, grounded in a published reference document
-- Redis-backed GitHub statistics caching with direct-fetch fallback
+- GitHub statistics cached in Redis, falling back to MongoDB and then to a direct fetch
 - Per-IP API rate limiting on every route, with tighter budgets for login, feedback submission, and chat; counted in Redis, with an in-memory fallback when Redis is unavailable
 - Responsive interface with theme and sidebar controls
 - Per-page browser tab titles
@@ -62,7 +62,7 @@ A full-stack project portfolio dashboard for publishing projects, tracking GitHu
 - npm
 - MongoDB or a MongoDB Atlas cluster
 - Cloudinary account and API credentials
-- Redis instance (optional; used to cache GitHub language statistics)
+- Redis instance (optional; caches GitHub language statistics, with MongoDB as the fallback)
 - EmailJS account (optional; used for client-side email delivery)
 
 ## Installation and Setup
@@ -330,7 +330,7 @@ project-dashboard/
 │       ├── models/       Mongoose data models
 │       ├── routes/       Express route definitions
 │       ├── scripts/      Data seeding scripts
-│       ├── services/     Chatbot LLM provider and prompt services
+│       ├── services/     Cache tiers, and chatbot LLM provider and prompt services
 │       ├── test/         Server test suite
 │       └── utils/        Server utilities
 └── README.md

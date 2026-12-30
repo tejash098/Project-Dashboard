@@ -16,7 +16,7 @@ const REQUEST_TIMEOUT_MS = 90_000;
 /**
  * How many times a GET is re-sent when it never reached the server. Pages
  * fetch once on mount, so without this a page loaded while the API is still
- * booting (connecting to MongoDB and Redis, a few seconds) stays on its error
+ * booting (connecting to MongoDB, a few seconds) stays on its error
  * state until a manual reload — even after the server comes up.
  */
 const MAX_RETRIES = 4;

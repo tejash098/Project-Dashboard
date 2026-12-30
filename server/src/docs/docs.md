@@ -804,7 +804,7 @@ Add a tech to the catalog. Requires admin auth. Used by the picker's "add custom
 
 #### GET /api/github/language-stats
 
-Total bytes of code per language across the portfolio account's public non-fork GitHub repositories. Public — powers the Dashboard's language donut chart. The server aggregates GitHub's per-repo language data and serves it from a shared Redis cache (~24h TTL); the account is fixed server-side, so no username parameter is accepted.
+Total bytes of code per language across the portfolio account's public non-fork GitHub repositories. Public — powers the Dashboard's language donut chart. The server aggregates GitHub's per-repo language data and serves it from a shared cache (~24h TTL); the account is fixed server-side, so no username parameter is accepted.
 
 **Auth required:** No
 

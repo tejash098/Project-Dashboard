@@ -89,7 +89,7 @@ app.use("/api/feedback", feedbackRoutes);
 // Tech-stack catalog routes (powers the project tech picker)
 app.use("/api/techstacks", techstackRoutes);
 
-// GitHub-derived stats (Redis-cached language totals for the Dashboard donut)
+// GitHub-derived stats (cached language totals for the Dashboard donut)
 app.use("/api/github", githubRoutes);
 
 // Portfolio assistant — grounded Q&A over the reference document above.

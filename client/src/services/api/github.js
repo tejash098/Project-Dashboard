@@ -14,7 +14,7 @@ import { GITHUB_CONTRIBUTIONS_API_URL } from "../../config/github";
  *
  * `fetchLanguageStats`, by contrast, DOES go through the shared client: the
  * heavy per-repo GitHub fan-out lives on our server behind
- * `GET /api/github/language-stats`, which caches totals in Redis (~24h TTL)
+ * `GET /api/github/language-stats`, which caches totals server-side (~24h TTL)
  * shared by every visitor.
  */
 
@@ -75,7 +75,7 @@ export const fetchContributionTotal = async (username) => {
 /**
  * Get total bytes of code per language across all public non-fork repos.
  * The account is configured server-side (GITHUB_USERNAME); the server owns
- * the GitHub fan-out and serves the totals from a shared Redis cache.
+ * the GitHub fan-out and serves the totals from a shared cache.
  * @returns {Promise<LanguageTotals>} Bytes of code per language.
  */
 export const fetchLanguageStats = async () =>
