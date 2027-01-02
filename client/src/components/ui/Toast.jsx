@@ -6,6 +6,7 @@ import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import CloseIcon from "@mui/icons-material/Close";
 import { Loader2 } from "lucide-react";
 import {
+  BORDER,
   ICON_SIZE,
   ROUNDED,
   TYPOGRAPHY,
@@ -61,8 +62,8 @@ const TOAST_VARIANTS = {
  * @param {number} props.since - Epoch ms the wait started at.
  */
 const ElapsedSeconds = ({ since }) => {
-  // Seed from the real elapsed time, not zero: the counter appears 20s into the
-  // wait and should say so rather than restarting the clock.
+  // Seed from the real elapsed time, not zero: the counter appears partway into
+  // the wait and should say so rather than restarting the clock.
   const [seconds, setSeconds] = useState(() =>
     Math.max(0, Math.round((Date.now() - since) / 1000)),
   );
@@ -88,7 +89,8 @@ const ElapsedSeconds = ({ since }) => {
  *
  * @param {Object} props
  * @param {{ id: string, type: "success"|"error"|"info"|"loading", message: string,
- *   detail?: string, since?: number }[]} props.toasts - Active toasts.
+ *   detail?: string, since?: number,
+ *   action?: { label: string, onClick: () => void } }[]} props.toasts - Active toasts.
  * @param {(id: string) => void} props.onDismiss - Remove a toast by id.
  */
 const Toast = ({ toasts, onDismiss }) => {
@@ -100,7 +102,10 @@ const Toast = ({ toasts, onDismiss }) => {
     // would put the stack on top of it — and the cold-start toast is pinned
     // open (duration: null), so it would block the launcher for the whole wait.
     // Blocking the entrance is worse than briefly overlapping the panel.
-    <div className={`fixed bottom-24 right-4 ${Z_INDEX.MODAL} flex flex-col gap-2`}>
+    // The max width keeps the same 1rem gap on the left of narrow phones.
+    <div
+      className={`fixed bottom-24 right-4 max-w-[calc(100vw-2rem)] ${Z_INDEX.MODAL} flex flex-col gap-2`}
+    >
       {toasts.map((toast) => {
         // Fall back to success so an unrecognised type still renders an icon.
         const { Icon, className, iconProps } =
@@ -131,6 +136,22 @@ const Toast = ({ toasts, onDismiss }) => {
                 <p className={`${TYPOGRAPHY.TEXT_XS} text-text-secondary mt-1`}>
                   {toast.detail}
                 </p>
+              )}
+
+              {/* Optional button, e.g. "Refresh page". Outlined like the app's
+                  other secondary buttons. */}
+              {toast.action && (
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    onClick={toast.action.onClick}
+                    className={`inline-flex items-center ${ROUNDED.MD} border ${BORDER.DEFAULT}
+                      px-3 py-1.5 ${TYPOGRAPHY.TEXT_SM} ${TYPOGRAPHY.FONT_MEDIUM} text-text-primary
+                      hover:bg-accent-subtle hover:text-accent ${A11Y.FOCUS_RING}`}
+                  >
+                    {toast.action.label}
+                  </button>
+                </div>
               )}
             </div>
 

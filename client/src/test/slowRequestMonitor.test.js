@@ -4,6 +4,7 @@ import {
   endRequest,
   resetSlowRequestMonitor,
 } from "../services/api/slowRequestMonitor.js";
+import { markServerAnswered, resetServerWaker } from "../services/api/serverWaker.js";
 
 /**
  * Pull the slow-request CustomEvents out of a dispatchEvent spy, so assertions
@@ -34,6 +35,7 @@ describe("slowRequestMonitor", () => {
     // Module state is shared across cases; a leaked pending count or live timer
     // would silently corrupt the next test.
     resetSlowRequestMonitor();
+    resetServerWaker();
     dispatch = vi.spyOn(window, "dispatchEvent");
   });
 
@@ -42,10 +44,10 @@ describe("slowRequestMonitor", () => {
     dispatch.mockRestore();
   });
 
-  it("stays silent for a request that settles inside the hint window", () => {
+  it("stays silent for a request that settles before the first stage", () => {
     startRequest();
-    vi.advanceTimersByTime(6_000);
-    endRequest();
+    vi.advanceTimersByTime(14_000);
+    endRequest({ reached: true });
     vi.advanceTimersByTime(60_000);
 
     // A toast that flashes up after the page has already loaded is worse than
@@ -53,80 +55,75 @@ describe("slowRequestMonitor", () => {
     expect(slowEvents(dispatch)).toEqual([]);
   });
 
-  it("hints at 7s and escalates to the cold-start explanation at 20s", () => {
+  it("announces the wait at 15s, the missing answer at 30s, the wait again at 60s", () => {
     startRequest();
+    const stages = () => slowEvents(dispatch).map((e) => e.detail.stage);
 
-    vi.advanceTimersByTime(7_000);
-    expect(slowEvents(dispatch).map((e) => e.detail.stage)).toEqual(["hint"]);
+    vi.advanceTimersByTime(14_999);
+    expect(stages()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(stages()).toEqual(["waiting"]);
+    vi.advanceTimersByTime(15_000);
+    expect(stages()).toEqual(["waiting", "unreachable"]);
+    vi.advanceTimersByTime(30_000);
+    expect(stages()).toEqual(["waiting", "unreachable", "waiting"]);
+  });
 
-    vi.advanceTimersByTime(13_000);
-    expect(slowEvents(dispatch).map((e) => e.detail.stage)).toEqual([
-      "hint",
-      "cold-start",
-    ]);
+  it("only calls it busy when the server is known to be up", () => {
+    // e.g. a 35-second screenshot capture: slow, but nothing is wrong, and
+    // "network error" with a Refresh button would invite cancelling it.
+    markServerAnswered();
+    startRequest();
+    vi.advanceTimersByTime(30_000);
+
+    expect(slowEvents(dispatch).map((e) => e.detail.stage)).toEqual(["busy", "busy"]);
   });
 
   it("sends the start timestamp so the toast can show elapsed time", () => {
     startRequest();
-    vi.advanceTimersByTime(20_000);
+    vi.advanceTimersByTime(60_000);
 
-    const [{ detail }] = slowEvents(dispatch).filter(
-      (e) => e.detail.stage === "cold-start",
-    );
-    // Same anchor for both stages — the counter measures the whole wait, not the
+    // Same anchor for every stage: the counter measures the whole wait, not the
     // time since the message changed.
-    expect(detail.since).toBe(Date.now() - 20_000);
+    const since = Date.now() - 60_000;
+    expect(slowEvents(dispatch).map((e) => e.detail.since)).toEqual([since, since, since]);
   });
 
   it("anchors the clock to the first request, not the most recent one", () => {
     startRequest();
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(10_000);
     // A second request joining a stalled batch must not push the deadline out;
     // on a cold start every page load does exactly this.
     startRequest();
-    vi.advanceTimersByTime(2_000);
+    vi.advanceTimersByTime(5_000);
 
-    expect(slowEvents(dispatch).map((e) => e.detail.stage)).toEqual(["hint"]);
+    expect(slowEvents(dispatch).map((e) => e.detail.stage)).toEqual(["waiting"]);
   });
 
-  it("reports the highest stage reached once traffic drains", () => {
+  it("resolves once traffic drains, and says whether the server answered", () => {
     startRequest();
     startRequest();
     vi.advanceTimersByTime(20_000);
+    const resolved = () =>
+      slowEvents(dispatch).filter((e) => e.type === "api:slow-resolved");
 
-    // Still one request outstanding — the wait isn't over yet.
-    endRequest();
-    expect(
-      slowEvents(dispatch).filter((e) => e.type === "api:slow-resolved"),
-    ).toEqual([]);
+    // Still one request outstanding, so the wait isn't over yet.
+    endRequest({ reached: true });
+    expect(resolved()).toEqual([]);
 
-    endRequest();
-    const [resolved] = slowEvents(dispatch).filter(
-      (e) => e.type === "api:slow-resolved",
-    );
-    // "cold-start" is what earns the sign-off toast; a bare "hint" clears quietly.
-    expect(resolved.detail.stage).toBe("cold-start");
-    expect(resolved.detail.durationMs).toBe(20_000);
-  });
-
-  it("resolves at the hint stage when the wait never reached cold-start", () => {
-    startRequest();
-    vi.advanceTimersByTime(10_000);
-    endRequest();
-
-    const [resolved] = slowEvents(dispatch).filter(
-      (e) => e.type === "api:slow-resolved",
-    );
-    expect(resolved.detail.stage).toBe("hint");
+    endRequest({ reached: false });
+    expect(resolved().map((e) => e.detail)).toEqual([
+      { stage: "waiting", reached: false, durationMs: 20_000 },
+    ]);
   });
 
   it("never trips on back-to-back requests that each finish quickly", () => {
     // Sequential fast calls drop the in-flight count to zero in between, which
-    // resets the clock — six of them spanning 30s must not look like a stall.
+    // resets the clock: six of them spanning 60s must not look like a stall.
     for (let i = 0; i < 6; i += 1) {
       startRequest();
-      vi.advanceTimersByTime(5_000);
-      endRequest();
+      vi.advanceTimersByTime(10_000);
+      endRequest({ reached: true });
     }
 
     expect(slowEvents(dispatch)).toEqual([]);
@@ -135,10 +132,10 @@ describe("slowRequestMonitor", () => {
   it("ignores an unmatched endRequest instead of wedging the counter", () => {
     // A stray end would otherwise drive the count negative, leaving the next
     // startRequest at zero-plus-one but the clock never armed.
-    endRequest();
+    endRequest({ reached: true });
     startRequest();
-    vi.advanceTimersByTime(7_000);
+    vi.advanceTimersByTime(15_000);
 
-    expect(slowEvents(dispatch).map((e) => e.detail.stage)).toEqual(["hint"]);
+    expect(slowEvents(dispatch).map((e) => e.detail.stage)).toEqual(["waiting"]);
   });
 });

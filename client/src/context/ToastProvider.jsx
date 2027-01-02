@@ -51,6 +51,8 @@ const ToastProvider = ({ children }) => {
    * @param {string} toast.message - Primary line.
    * @param {string} [toast.detail] - Optional smaller second line.
    * @param {number} [toast.since] - Epoch ms; renders a live elapsed counter.
+   * @param {{ label: string, onClick: () => void }} [toast.action] - Optional
+   *   button under the text.
    * @param {number|null} [toast.duration] - Ms before auto-dismiss, or null to
    *   pin the toast open until something dismisses it.
    * @returns {string} The toast's id, for a later `dismissToast`.
@@ -62,6 +64,7 @@ const ToastProvider = ({ children }) => {
       message,
       detail,
       since,
+      action,
       duration = TOAST_TTL,
     }) => {
       console.log(`[Toast] ${type}: ${message}`);
@@ -70,7 +73,7 @@ const ToastProvider = ({ children }) => {
       const id = key ?? `toast-${nextId.current++}`;
 
       setToasts((prev) => {
-        const next = { id, type, message, detail, since };
+        const next = { id, type, message, detail, since, action };
         const index = prev.findIndex((t) => t.id === id);
         if (index === -1) return [...prev, next];
         // Replace in place so an escalating toast holds its slot in the stack
