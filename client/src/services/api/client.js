@@ -1,35 +1,51 @@
 import axios from "axios";
+import {
+  isServerAwake,
+  markServerAnswered,
+  waitForServer,
+} from "./serverWaker";
 import { startRequest, endRequest } from "./slowRequestMonitor";
 
 /**
- * How long to wait before giving up on a request.
+ * How long to wait before giving up on a request, re-sends included.
  *
  * Deliberately generous. The API runs on a free instance that spins down when
- * idle, and a cold start can take the better part of a minute — a conventional
- * 10-30s ceiling would abort exactly the requests the cold-start toast exists to
- * sit through. 90s clears the worst case while still letting a genuinely dead
- * server fail with a real error, which axios's default (no timeout at all) never
- * does: it just hangs forever.
+ * idle, and a cold start can take about a minute, so a conventional 10-30s
+ * ceiling would abort exactly the requests the cold-start toast exists to sit
+ * through. 90s clears the worst case while still letting a genuinely dead server
+ * fail with a real error, which axios's default (no timeout at all) never does:
+ * it just hangs forever.
  */
 const REQUEST_TIMEOUT_MS = 90_000;
 
 /**
- * How many times a GET is re-sent when it never reached the server. Pages
- * fetch once on mount, so without this a page loaded while the API is still
- * booting (connecting to MongoDB, a few seconds) stays on its error
- * state until a manual reload — even after the server comes up.
+ * Least time a re-sent GET gets to answer, however late the server woke up.
+ * Without it, a server that wakes at 88s would be given two seconds to reply.
  */
-const MAX_RETRIES = 4;
+const MIN_RESEND_TIMEOUT_MS = 15_000;
 
-/** First retry delay; it doubles each attempt (1s, 2s, 4s, 8s ≈ 15s in all). */
-const RETRY_BASE_DELAY_MS = 1_000;
+/**
+ * How many times one GET is re-sent. Each re-send follows a successful check, so
+ * one is normally enough. The cap stops a request that fails on its own, while
+ * the server is up, from looping until the time runs out.
+ */
+const MAX_RESENDS = 3;
+
+/** Shown when a page's data never arrived. Pages print `err.message` as is. */
+const LOAD_FAILED_MESSAGE =
+  "The server didn't respond. Refresh the page to try again.";
+
+/** Shown when a write failed: a refresh would throw away what was typed. */
+const WRITE_FAILED_MESSAGE = "The server didn't respond. Please try again.";
 
 /**
  * Whether a failed request should be re-sent. Only GETs (safe to repeat) that
- * got no response at all — connection refused, DNS, network down. Excluded:
- * timeouts, which already waited 90s; cancellations, which aren't failures;
- * and any HTTP status, since the server answered and repeating won't change
- * that (our 503 means "GitHub rate limit, try in an hour").
+ * got no response at all: connection refused, DNS, network down, or the host's
+ * own error page during a cold start, which carries no CORS headers and so
+ * reaches us as a network error. Excluded: timeouts, which already waited 90s;
+ * cancellations, which aren't failures; and any HTTP status, since the server
+ * answered and repeating won't change that (our 503 means "GitHub rate limit,
+ * try in an hour").
  * @param {import("axios").AxiosError} error - The rejected request.
  * @returns {boolean} True when another attempt is worthwhile.
  */
@@ -39,7 +55,7 @@ const shouldRetry = (error) =>
   !axios.isCancel(error) &&
   error.code !== "ECONNABORTED" &&
   error.code !== "ETIMEDOUT" &&
-  (error.config.retryCount ?? 0) < MAX_RETRIES;
+  (error.config.resends ?? 0) < MAX_RESENDS;
 
 /**
  * Shared axios instance for the whole API. The base URL comes from
@@ -60,15 +76,34 @@ export const AUTH_TOKEN_KEY = "auth_token";
 export const AUTH_ADMIN_KEY = "auth_admin";
 
 /**
- * Request interceptor — attach the bearer token to every outgoing request.
- * We read it from localStorage (not React state) so this module stays free of
- * React imports and avoids a circular dependency with AuthContext: the context
+ * Request interceptor: attach the bearer token to every outgoing request, and
+ * hold writes until the server is awake.
+ * We read the token from localStorage (not React state) so this module stays free
+ * of React imports and avoids a circular dependency with AuthContext: the context
  * writes the token to storage, this interceptor reads it back.
  */
-api.interceptors.request.use((config) => {
-  // Start the slow-request clock before anything else, so the cold-start toast
-  // measures the full wait rather than missing its head.
-  startRequest();
+api.interceptors.request.use(async (config) => {
+  // First send only. A re-sent GET comes through here again, but it is still the
+  // same wait: restarting the clock would keep the toast from ever appearing.
+  if (config.startedAt === undefined) {
+    config.startedAt = Date.now();
+    startRequest();
+  }
+
+  // A write can't be re-sent after a failure: it may have arrived before the
+  // connection dropped, and repeating it could create a duplicate. So if the
+  // server may be asleep, make sure it is up first, then send exactly once.
+  if (config.method !== "get" && !isServerAwake()) {
+    const awake = await waitForServer(config.startedAt + REQUEST_TIMEOUT_MS);
+    if (!awake) {
+      // Lands in the response interceptor below, like any other failure.
+      throw new axios.AxiosError(
+        "Server did not wake up",
+        axios.AxiosError.ERR_NETWORK,
+        config,
+      );
+    }
+  }
 
   const token = localStorage.getItem(AUTH_TOKEN_KEY);
   if (token) {
@@ -82,40 +117,47 @@ api.interceptors.request.use((config) => {
 });
 
 /**
- * Response interceptor — re-sends GETs that never reached the server (see
- * shouldRetry). On a 401 (missing/expired/invalid token) it clears the
+ * Response interceptor: once the server is up, re-sends GETs that never reached
+ * it (see shouldRetry). On a 401 (missing/expired/invalid token) it clears the
  * persisted session and broadcasts `auth:unauthorized` so AuthContext can flip
  * the app back to a logged-out state. The rejection still propagates so the
  * calling code can handle the error too.
  */
 api.interceptors.response.use(
   (res) => {
-    endRequest();
+    markServerAnswered();
+    endRequest({ reached: true });
     console.log(`[api] ← ${res.status} ${res.config.url}`);
     return res;
   },
   async (error) => {
-    // Settled either way — a failed request still ends the wait, so this runs
-    // before any of the status branches below can return.
-    endRequest();
-
     const status = error.response?.status;
+    if (error.response) markServerAnswered();
     console.error(
       `[api] ✕ ${status ?? "network"} ${error.config?.url ?? ""}: ${error.message}`,
     );
 
-    // Server not reachable yet — back off and re-send. Returning the retry
-    // makes it the caller's result, so callers never see the failed attempts,
-    // and the unreachable toast below only fires once retries run out.
+    // Server not reachable yet: wait until it is, then re-send. Returning the
+    // re-sent request makes it the caller's result, so a page just keeps showing
+    // "Loading…" and then its data. The wait is still running, so endRequest is
+    // left to whichever attempt settles last.
     if (shouldRetry(error)) {
-      const attempt = (error.config.retryCount ?? 0) + 1;
-      const delay = RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
-      console.warn(
-        `[api] retry ${attempt}/${MAX_RETRIES} for ${error.config.url} in ${delay}ms`,
-      );
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      return api({ ...error.config, retryCount: attempt });
+      const deadline = error.config.startedAt + REQUEST_TIMEOUT_MS;
+      if (await waitForServer(deadline)) {
+        const resends = (error.config.resends ?? 0) + 1;
+        console.warn(`[api] server is up, re-sending ${error.config.url} (${resends})`);
+        return api({
+          ...error.config,
+          resends,
+          timeout: Math.max(MIN_RESEND_TIMEOUT_MS, deadline - Date.now()),
+        });
+      }
     }
+
+    // Settled for good. A failure ends the wait too, so this runs before any of
+    // the status branches below.
+    endRequest({ reached: Boolean(error.response) });
+
     if (status === 401) {
       console.warn("[api] 401 → clearing session, broadcasting auth:unauthorized");
       localStorage.removeItem(AUTH_TOKEN_KEY);
@@ -132,19 +174,22 @@ api.interceptors.response.use(
         new CustomEvent("api:rate-limited", { detail: { message } }),
       );
     }
-    // Timed out, or no response at all — the server is unreachable rather than
+    // Timed out, or no response at all: the server is unreachable rather than
     // refusing us, so there is no status and no server message to surface. Say
-    // so in plain language; otherwise pages fall back to `err.message` and show
-    // axios's raw "timeout of 90000ms exceeded". A cancelled request is excluded:
-    // it also carries no response, but nothing went wrong.
+    // so in plain language, in the toast and in the error itself, because pages
+    // fall back to `err.message` and would otherwise print axios's raw "Network
+    // Error". A cancelled request is excluded: it also carries no response, but
+    // nothing went wrong.
     if (
       !axios.isCancel(error) &&
       (error.code === "ECONNABORTED" || !error.response)
     ) {
+      const isLoad = error.config?.method === "get";
+      error.message = isLoad ? LOAD_FAILED_MESSAGE : WRITE_FAILED_MESSAGE;
       console.warn("[api] unreachable → broadcasting api:unreachable");
       window.dispatchEvent(
         new CustomEvent("api:unreachable", {
-          detail: { message: "Couldn't reach the server. Please try again." },
+          detail: { message: error.message, canRefresh: isLoad },
         }),
       );
     }

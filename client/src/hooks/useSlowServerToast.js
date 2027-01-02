@@ -1,30 +1,41 @@
 import { useEffect } from "react";
 
 /**
- * Stable id shared by every stage of the advisory, so escalating from the hint
- * to the full explanation — and finally to the sign-off — updates one toast in
- * place instead of stacking three on top of each other.
+ * Stable id shared by every stage of the advisory and by the final error, so each
+ * one replaces the last in place instead of stacking up. Several requests can
+ * fail together, and they should still add up to one toast.
  */
 const SLOW_TOAST_KEY = "api-slow";
 
-/** 7s in: say nothing about why yet, just prove the app is still working. */
-const STILL_LOADING_MESSAGE = "Still loading — hang tight.";
+/** How long (ms) a toast with the Refresh button stays up. */
+const REFRESH_TOAST_TTL = 30_000;
 
-/** 20s in: past this point the wait needs a reason, not more reassurance. */
-const WAKING_MESSAGE = "Waking the server…";
+/** The server is up but this request is slow, e.g. a screenshot capture. */
+const BUSY_MESSAGE = "This is taking longer than usual…";
 
-/**
- * The reason, held to one sentence — it sits under the message in the toast's
- * narrow panel, and anyone still reading it has already been waiting 20 seconds.
- */
-const WAKING_DETAIL =
-  "Running on a free instance that spins down when idle. The first request can take up to a minute.";
+/** First notice that the server itself is what everyone is waiting for. */
+const WAITING_MESSAGE = "The server is taking time to start…";
+
+/** The reason, held to one sentence: it sits in the toast's narrow panel. */
+const WAITING_DETAIL =
+  "It runs on a free plan that stops when idle. Starting again takes up to a minute.";
+
+/** Still no answer. Says what is wrong, and that nothing has been given up yet. */
+const NO_ANSWER_MESSAGE = "Network error: the server hasn't responded yet.";
+const NO_ANSWER_DETAIL =
+  "Still trying in the background. The page will fill in by itself when it answers.";
 
 /** Closes the loop, so a long wait ends with something rather than a blank gap. */
-const SERVER_AWAKE_MESSAGE = "Server's awake — thanks for waiting.";
+const SERVER_AWAKE_MESSAGE = "Server's awake, thanks for waiting.";
 
 /** Fallback copy if the interceptor sends no message with `api:unreachable`. */
-const UNREACHABLE_MESSAGE = "Couldn't reach the server. Please try again.";
+const UNREACHABLE_MESSAGE = "The server didn't respond. Please try again.";
+
+/** The button on both error toasts. */
+const REFRESH_ACTION = {
+  label: "Refresh page",
+  onClick: () => window.location.reload(),
+};
 
 /**
  * Turn the slow-request events broadcast by the axios interceptors into a single
@@ -40,38 +51,43 @@ const UNREACHABLE_MESSAGE = "Couldn't reach the server. Please try again.";
  */
 export const useSlowServerToast = (addToast, dismissToast) => {
   useEffect(() => {
-    /** Show, or escalate to, the waiting toast. */
+    /** Show the current stage of the wait, replacing the previous one. */
     const onSlow = (e) => {
       const { stage, since } = e.detail ?? {};
 
-      if (stage === "cold-start") {
+      if (stage === "unreachable") {
         addToast({
           key: SLOW_TOAST_KEY,
-          type: "loading",
-          message: WAKING_MESSAGE,
-          detail: WAKING_DETAIL,
-          // Drives the ticking counter — visible evidence of progress, which a
-          // static message can't give during a 50-second wait.
-          since,
-          duration: null,
+          type: "error",
+          message: NO_ANSWER_MESSAGE,
+          detail: NO_ANSWER_DETAIL,
+          action: REFRESH_ACTION,
+          duration: REFRESH_TOAST_TTL,
         });
         return;
       }
 
+      const isBusy = stage === "busy";
       addToast({
         key: SLOW_TOAST_KEY,
         type: "loading",
-        message: STILL_LOADING_MESSAGE,
+        message: isBusy ? BUSY_MESSAGE : WAITING_MESSAGE,
+        detail: isBusy ? undefined : WAITING_DETAIL,
+        // Drives the ticking counter: visible evidence of progress, which a
+        // static message can't give during a 50-second wait.
+        since,
+        // Pinned: it goes when the wait ends or the next stage replaces it.
         duration: null,
       });
     };
 
-    /** Clear the waiting toast once traffic drains. */
+    /** End the advisory once every request has settled. */
     const onResolved = (e) => {
-      // Only a wait long enough to have been explained earns a sign-off. A load
-      // that crossed 7s and finished at 9s should just clear quietly — thanking
-      // someone for a two-second wait is noise.
-      if (e.detail?.stage !== "cold-start") {
+      const { stage, reached } = e.detail ?? {};
+
+      // Nothing woke up: either the server never answered (`api:unreachable`
+      // follows with the error) or it was up all along and just slow.
+      if (!reached || stage === "busy") {
         dismissToast(SLOW_TOAST_KEY);
         return;
       }
@@ -85,14 +101,19 @@ export const useSlowServerToast = (addToast, dismissToast) => {
       });
     };
 
-    /** Swap the waiting toast for a failure when the server never answers. */
+    /** Say so when a request was given up on. */
     const onUnreachable = (e) => {
-      // Drop the waiting toast first — leaving "Waking the server…" on screen
-      // beside a failure message reads as contradictory.
-      dismissToast(SLOW_TOAST_KEY);
+      const { message, canRefresh } = e.detail ?? {};
       addToast({
+        key: SLOW_TOAST_KEY,
         type: "error",
-        message: e.detail?.message || UNREACHABLE_MESSAGE,
+        message: message || UNREACHABLE_MESSAGE,
+        // Only for failed loads. After a failed save the form still holds what
+        // was typed, and a refresh would throw it away.
+        ...(canRefresh && {
+          action: REFRESH_ACTION,
+          duration: REFRESH_TOAST_TTL,
+        }),
       });
     };
 

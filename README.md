@@ -49,6 +49,7 @@ A full-stack project portfolio dashboard for publishing projects, tracking GitHu
 - GitHub statistics cached in Redis, falling back to MongoDB and then to a direct fetch
 - Per-IP API rate limiting on every route, with tighter budgets for login, feedback submission, and chat; counted in Redis, with an in-memory fallback when Redis is unavailable
 - Responsive interface with theme and sidebar controls
+- Waits up to 90 seconds for a sleeping API (free hosting stops it when idle): explains the delay, retries in the background, and fills the page in once the server answers
 - Per-page browser tab titles
 - Desktop-mode hint for visitors on small touch screens
 - Automated test suites for both applications, enforced on push and in CI

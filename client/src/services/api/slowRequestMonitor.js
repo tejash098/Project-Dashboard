@@ -1,3 +1,5 @@
+import { isServerAwake } from "./serverWaker";
+
 /**
  * Tracks how long the app has had API traffic in flight, so the UI can explain a
  * cold start rather than showing a silent "Loading…" for the better part of a
@@ -10,51 +12,57 @@
  * useSlowServerToast — the same bridge pattern as `api:rate-limited`.
  */
 
-/** Soft nudge — proves the app isn't frozen, without explaining anything yet. */
-const HINT_DELAY_MS = 7_000;
+/**
+ * What the visitor is told, and when, counted from the first waiting request.
+ * "waiting" explains the delay; "unreachable" says it is taking too long and
+ * offers a refresh. Its toast lasts until the third step, which goes back to
+ * "waiting" so that the page is never silent while requests are still out.
+ *
+ * When the server is known to be up, every step is announced as "busy" instead:
+ * a screenshot capture or a chat answer can take this long on a healthy server,
+ * and calling that a network error would invite a refresh that cancels it.
+ */
+const STAGES = [
+  { afterMs: 15_000, stage: "waiting" },
+  { afterMs: 30_000, stage: "unreachable" },
+  { afterMs: 60_000, stage: "waiting" },
+];
 
-/** Full cold-start explanation, with a live elapsed counter. */
-const COLD_START_DELAY_MS = 20_000;
-
-/** Requests currently in flight. */
+/** Requests currently waiting for an answer. */
 let pending = 0;
 
-/**
- * Highest stage reached during the current run of continuous traffic:
- * "idle" until a timer fires, then "hint", then "cold-start" — never backwards.
- */
-let stage = "idle";
+/** Last stage announced during the current run of traffic; null before the first. */
+let announced = null;
 
-/** Handles for the two escalations; null whenever nothing is scheduled. */
-let hintTimer = null;
-let coldStartTimer = null;
+/** Handles for the scheduled stages; empty whenever nothing is scheduled. */
+let timers = [];
 
 /** When the current run of continuous traffic began (epoch ms). */
 let slowSince = 0;
 
-/** Cancel both pending escalations. */
+/** Cancel every stage that has not been announced yet. */
 const clearTimers = () => {
-  clearTimeout(hintTimer);
-  clearTimeout(coldStartTimer);
-  hintTimer = null;
-  coldStartTimer = null;
+  timers.forEach(clearTimeout);
+  timers = [];
 };
 
 /**
- * Announce a stage escalation.
+ * Announce a stage, or "busy" in its place when the server is up.
  *
- * @param {"hint"|"cold-start"} next - Stage being entered.
+ * @param {"waiting"|"unreachable"} asleepStage - Stage to announce otherwise.
  */
-const emitSlow = (next) => {
-  stage = next;
-  console.warn(`[api] slow request → stage: ${next}`);
+const emitSlow = (asleepStage) => {
+  const stage = isServerAwake() ? "busy" : asleepStage;
+  announced = stage;
+  console.warn(`[api] slow request → stage: ${stage}`);
   window.dispatchEvent(
-    new CustomEvent("api:slow", { detail: { stage: next, since: slowSince } }),
+    new CustomEvent("api:slow", { detail: { stage, since: slowSince } }),
   );
 };
 
 /**
- * Record a request leaving the client. Call from the request interceptor.
+ * Record a request leaving the client. Call once per request: a re-send after a
+ * failed attempt continues the same wait.
  *
  * @returns {void}
  */
@@ -67,17 +75,21 @@ export const startRequest = () => {
   if (pending > 1) return;
 
   slowSince = Date.now();
-  hintTimer = setTimeout(() => emitSlow("hint"), HINT_DELAY_MS);
-  coldStartTimer = setTimeout(() => emitSlow("cold-start"), COLD_START_DELAY_MS);
+  timers = STAGES.map(({ afterMs, stage }) =>
+    setTimeout(() => emitSlow(stage), afterMs),
+  );
 };
 
 /**
- * Record a request settling, successfully or not. Call from both branches of the
- * response interceptor — an error still ends the wait.
+ * Record a request settling for good, successfully or not. An error still ends
+ * the wait.
  *
+ * @param {Object} result
+ * @param {boolean} result.reached - Whether the server answered (an error status
+ *   counts), so the toast only announces "awake" when that is true.
  * @returns {void}
  */
-export const endRequest = () => {
+export const endRequest = ({ reached }) => {
   // Floor at zero: an `endRequest` without a matching `startRequest` would
   // otherwise drive the counter negative and wedge the clock permanently off.
   pending = Math.max(0, pending - 1);
@@ -85,18 +97,17 @@ export const endRequest = () => {
 
   clearTimers();
 
-  // Nothing was ever announced — everything settled inside the hint window, so
+  // Nothing was ever announced: everything settled before the first stage, so
   // stay silent rather than flashing a toast nobody had time to read.
-  if (stage === "idle") return;
+  if (announced === null) return;
 
-  const resolved = stage;
-  stage = "idle";
-  console.log(`[api] slow request resolved after ${Date.now() - slowSince}ms`);
+  const stage = announced;
+  announced = null;
+  const durationMs = Date.now() - slowSince;
+  console.log(`[api] slow request resolved after ${durationMs}ms`);
   window.dispatchEvent(
     new CustomEvent("api:slow-resolved", {
-      // The highest stage reached, so the toast knows whether the wait was long
-      // enough to have been explained — and therefore worth signing off.
-      detail: { stage: resolved, durationMs: Date.now() - slowSince },
+      detail: { stage, reached, durationMs },
     }),
   );
 };
@@ -110,6 +121,6 @@ export const endRequest = () => {
 export const resetSlowRequestMonitor = () => {
   clearTimers();
   pending = 0;
-  stage = "idle";
+  announced = null;
   slowSince = 0;
 };
